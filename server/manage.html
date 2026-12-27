@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Character Points Admin</title>
+<style>
+:root { color-scheme: dark; --bg: #17151c; --side: #1f1c26; --raised: #2a2633; --line: #3b3546; --text: #efecf5; --muted: #aaa3b8; --heart: #ff5c7a; }
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 980px; padding: 28px 22px 60px; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button:disabled { opacity: .5; cursor: default; }
+button.main { background: var(--heart); border-color: var(--heart); color: #1d0a10; font-weight: 600; }
+input, textarea, select { background: var(--side); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--heart); }
+:focus-visible { outline: 2px solid var(--heart); outline-offset: 2px; }
+h1 { font-size: 24px; margin: 0; }
+h2 { font-size: 18px; margin: 28px 0 8px; }
+p { margin: 4px 0 0; color: var(--muted); max-width: 72ch; }
+#note { min-height: 22px; margin: 12px 0; }
+#note.bad { color: #ff9d9d; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.row:last-child { border-bottom: 1px solid var(--line); }
+.row .name { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row small { color: var(--muted); display: block; }
+.row img { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; background: var(--raised); }
+label.field { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
+label.field input, label.field textarea, label.field select { color: var(--text); font-size: 15px; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Points of every account</h1>
+<p>What each account has earned with each character. Lowering points locks reward pictures again, but copies in people's galleries stay.</p>
+<p id="note" role="status"></p>
+<input id="search" type="search" placeholder="Find an account or character" aria-label="Find an account or character">
+<div id="list"></div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let token = '';
+async function call(url, body) {
+    const options = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token }, body: JSON.stringify(body) };
+    const response = await fetch(url, options);
+    if (response.status === 403) throw new Error('You are signed out. Sign in to SillyTavern as an administrator, then reload this page.');
+    const answer = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(answer.error || `The server answered with error ${response.status}.`);
+    return answer;
+}
+function say(text, bad = false) { $('note').textContent = text; $('note').classList.toggle('bad', bad); }
+function make(tag, text, props = {}) { const e = Object.assign(document.createElement(tag), props); if (text) e.textContent = text; return e; }
+async function start(load) {
+    try { token = (await (await fetch('/csrf-token')).json()).token; await load(); } catch (error) { say(error.message, true); }
+}
+
+let accounts = [];
+function draw() {
+    const wanted = $('search').value.trim().toLowerCase();
+    $('list').replaceChildren(...accounts.flatMap(a => {
+        const mine = a.handle.toLowerCase().includes(wanted);
+        const shown = a.characters.filter(c => mine || c.name.toLowerCase().includes(wanted));
+        if (!shown.length && !mine) return [];
+        const box = make('div');
+        box.append(make('h2', `${a.handle} · ${a.characters.reduce((n, c) => n + c.points, 0)} points`));
+        if (!shown.length) box.append(make('p', 'No points yet.'));
+        for (const c of shown) {
+            const row = make('div', '', { className: 'row' }), name = make('div', c.name, { className: 'name' }), points = make('b', String(c.points));
+            const amount = make('input', '', { type: 'number', step: 10, value: 50, style: 'width:100px' });
+            amount.setAttribute('aria-label', `Points for ${c.name} of ${a.handle}`);
+            const act = (text, body, sure) => {
+                const b = make('button', text);
+                b.onclick = async () => {
+                    if (sure && !confirm(sure)) return;
+                    b.disabled = true;
+                    try { c.points = (await call('/api/plugins/character-points-admin/change', { handle: a.handle, avatar: c.avatar, ...body() })).points; say(`${a.handle} has ${c.points} points with ${c.name}.`); draw(); } catch (error) { say(error.message, true); b.disabled = false; }
+                };
+                return b;
+            };
+            row.append(name, points, amount, act('Add', () => ({ add: Math.trunc(Number(amount.value)) })), act('Set to this', () => ({ set: Math.trunc(Number(amount.value)) })), act('Reset', () => ({ set: 0 }), `Set the points of ${a.handle} with ${c.name} to 0?`));
+            box.append(row);
+        }
+        return [box];
+    }));
+}
+$('search').oninput = draw;
+start(async () => { accounts = (await call('/api/plugins/character-points-admin/list')).accounts; draw(); });
+</script>
+</body>
+</html>

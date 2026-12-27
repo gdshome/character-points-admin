@@ -1,0 +1,8 @@
+{
+    "name": "character-points-admin",
+    "version": "1.0.0",
+    "private": true,
+    "description": "See and change every account's points of Character Rewards",
+    "type": "module",
+    "main": "server/index.js"
+}
